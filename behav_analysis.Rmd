@@ -9,12 +9,12 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-pacman::p_load(dplyr, tidyverse)
+pacman::p_load(tidyverse, lme4, lmtest)
 ```
 
-# Load the data
+## Load the data
 ```{r}
-path <- "../data" 
+path <- "../data"
 
 files <- list.files(path, pattern = "\\.csv$", full.names = TRUE)
 
@@ -24,63 +24,46 @@ for (file in files) {
   data <- read.csv(file)
   data_list[[file]] <- data
 }
+```
 
+## Checking variables 
+```{r}
+#using purrr to check class type of first column 
+ map_chr(data_list, ~ class(.x[[1]]))
+
+##first four datasets have "subject" column as character, last four has it as integer
 ```
 
 ```{r}
+#changing "subject" column to be all characters
+data_list <- map(data_list, function(df) {
+  if (is.integer(df[[1]])) {
+    df[[1]] <- as.character(df[[1]])
+  }
+  df
+})
 
+#check it took effect
+map_chr(data_list, ~ class(.x[[1]]))
 ```
 
-
+## Merging data 
 ```{r}
-par_1 <- read.csv("../data/0188_experiment_data.csv")
-par_2 <- read.csv("../data/0189_experiment_data.csv")
-par_3 <- read.csv("../data/0190_experiment_data.csv")
-par_4 <- read.csv("../data/0191_experiment_data.csv")
-par_5 <- read.csv("../data/0192_experiment_data.csv")
-par_6 <- read.csv("../data/0193_experiment_data.csv")
-par_7 <- read.csv("../data/0194_experiment_data.csv")
-par_8 <- read.csv("../data/0195_experiment_data.csv")
+#merge dataframes in data_list
+merged <- bind_rows(data_list)
 
-
-par_5$subject <- as.character(par_5$subject)
-par_6$subject <- as.character(par_6$subject)
-par_7$subject <- as.character(par_7$subject)
-par_8$subject <- as.character(par_8$subject)
-
-merged <- bind_rows(par_1, par_2, par_3, par_4, par_5, par_6, par_7, par_8)
-```
-
-```{r}
-
-# Double the target duration
-merged$target_duration_ms <- merged$target_duration_ms * 2
-
-# Double the mask duration
-merged$mask_duration_ms <- merged$mask_duration_ms * 2
-
-# Double the fixation duration
-merged$fixation_duration_ms <- merged$fixation_duration_ms * 2
-
-```
-
-```{r}
-
-# Dropping the last empty column
-
+#drop NA column 
 merged = subset(merged, select = -c(X))
 
+# Deleting outliers in objective_RT_ms
+merged <- merged[-c(174, 901, 1202, 3001), ]
 ```
 
 ```{r}
-
-library(tidyr)
-library(ggplot2)
-library(dplyr)
 
 # Aggregate data
 agg_data <- merged %>%
-  group_by(subjective_response) %>%
+  group_by(subject, subjective_response) %>%
   summarise(avg_reaction_time = mean(objective_response_time_ms), .groups = "drop")
 
 ggplot(agg_data, aes(x = subjective_response, y = avg_reaction_time)) +
@@ -92,4 +75,113 @@ ggplot(agg_data, aes(x = subjective_response, y = avg_reaction_time)) +
 
 ```
 
+```{r}
+
+avg_objt_rt_pas <- ggplot(agg_data, aes(x = subjective_response, y = avg_reaction_time)) +
+  xlab("PAS score") +
+  ylab("Reaction Time") +
+  geom_bar(stat="summary", fun="mean", position = "dodge") +
+  geom_errorbar(stat = "summary", fun.data="mean_se") +
+  stat_summary(fun = "mean", geom = "bar") +
+  stat_summary(fun.data = "mean_se", geom = "errorbar") +
+  geom_line(aes(group = subject, colour = factor(subject)), alpha = 0.7) +
+  geom_point(aes(colour = factor(subject)), alpha = 0.8, size = 1.5) +
+  ggtitle("Average objective reaction time for each PAS score") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(size = 5))
+
+```
+
+```{r}
+
+avg_objt_rt_pas
+
+```
+
+_________________________________
+
+
+
+
+
+
+Likelihood ratio test
+
+```{r}
+
+model_simple <- lmer(subjective_response ~ objective_response_time_ms + (1 | subject), data = merged)
+
+model_simple
+
+model_sub_slop <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject), data = merged)
+
+model_sub_slop
+
+model_cont_int <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 | staircase_number), data = merged)
+
+model_cont_int
+
+model_cont_slope <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 + objective_response_time_ms | staircase_number), data = merged)
+
+```
+
+```{r}
+
+AIC(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+
+lrtest(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+
+```
+
+```{r}
+
+# Plotting
+
+model_subject_plot <- model_cont_slope
+
+##clean politeness dataframe and delete NAs, so that we have an equal number of observations and we can make predictions
+
+clean_merged <- model.frame(model_subject_plot)
+clean_merged$predictions <- predict(model_subject_plot)
+
+
+ggplot(clean_merged, aes(x = subjective_response, y = objective_response_time_ms, color = subject)) +
+geom_point(alpha = 0.4) +
+geom_line(aes(y = predictions, group = subject)) +
+facet_wrap(~ subject)
+
+
+```
+
+Likelihood ratio test
+
+```{r}
+
+merged$subjective_response <- as.factor(merged$subjective_response)
+
+model_simple <- lmer(objective_response_time_ms ~ subjective_response + (1 | subject), data = merged)
+
+model_simple
+
+model_sub_slop <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject), data = merged)
+
+model_sub_slop
+
+model_cont_int <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject) + (1 | staircase_number), data = merged)
+
+model_cont_int
+
+model_cont_slope <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject) + (1 + subjective_response | staircase_number), data = merged)
+
+summary(model_cont_slope)
+
+```
+
+```{r}
+
+AIC(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+
+lrtest(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+
+```
 
