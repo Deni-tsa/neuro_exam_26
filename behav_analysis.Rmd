@@ -46,9 +46,11 @@ data_list <- map(data_list, function(df) {
 
 #check it took effect
 map_chr(data_list, ~ class(.x[[1]]))
+```
 
-df$subjective_response <- convert.to.ordinal
 
+```{r}
+data_list <- as.ordered(df$subjective_response)
 ```
 
 ## merging + correcting column names and hardcoding
