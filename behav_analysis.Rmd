@@ -45,6 +45,8 @@ data_list <- map(data_list, function(df) {
 
 #check it took effect
 map_chr(data_list, ~ class(.x[[1]]))
+
+
 ```
 
 ## Merging data 
@@ -61,8 +63,30 @@ merged <- merged[-c(174, 901, 1202, 3001), ]
 
 ```{r}
 
+merged$subjective_response <- as.ordered(merged$subjective_response)
+
+class(merged$subjective_reponse)
+
+```
+
+```{r}
+
+#rename participants
+df <- merged %>%
+  mutate(subject = recode(subject,
+                          "study_group_1" = "189",
+                          "study_group_4" = "188",
+                          "study_group_7" = "190",
+                          "study_group_8" = "191",
+                          ))
+
+```
+
+
+```{r}
+
 # Aggregate data
-agg_data <- merged %>%
+agg_data <- df %>%
   group_by(subject, subjective_response) %>%
   summarise(avg_reaction_time = mean(objective_response_time_ms), .groups = "drop")
 
@@ -102,34 +126,33 @@ _________________________________
 
 
 
-
-
-
 Likelihood ratio test
 
 ```{r}
 
-model_simple <- lmer(subjective_response ~ objective_response_time_ms + (1 | subject), data = merged)
+class(df$su)
 
-model_simple
+model_sub <- lmer(subjective_response ~ objective_response_time_ms + (1 | subject), data = df)
 
-model_sub_slop <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject), data = merged)
+model_sub_slop <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject), data = df)
 
-model_sub_slop
+model_contrast_fixed <- lmer(subjective_response ~ objective_response_time_ms + target_contrast + objective_response_time_ms*target_contrast + (1 + objective_response_time_ms | subject), data = df)
 
-model_cont_int <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 | staircase_number), data = merged)
+model_cont_ran <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 + target_contrast | subject), data = merged)
 
-model_cont_int
+model_cont_ran_int <- lmer(subjective_response ~ 0 + objective_response_time_ms + target_contrast + (1 + objective_response_time_ms | subject) + (target_contrast*objective_response_time_ms), data = merged)
 
-model_cont_slope <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 + objective_response_time_ms | staircase_number), data = merged)
+model_cont_ran_int
+
+summary(model_cont_ran_int)
 
 ```
 
 ```{r}
 
-AIC(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+AIC(model_simple, model_sub_slop, model_contrast_fixed, model_cont_ran)
 
-lrtest(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
+lrtest(model_simple, model_sub_slop, model_contrast_fixed, model_cont_ran)
 
 ```
 
@@ -150,38 +173,6 @@ geom_point(alpha = 0.4) +
 geom_line(aes(y = predictions, group = subject)) +
 facet_wrap(~ subject)
 
-
-```
-
-Likelihood ratio test
-
-```{r}
-
-merged$subjective_response <- as.factor(merged$subjective_response)
-
-model_simple <- lmer(objective_response_time_ms ~ subjective_response + (1 | subject), data = merged)
-
-model_simple
-
-model_sub_slop <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject), data = merged)
-
-model_sub_slop
-
-model_cont_int <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject) + (1 | staircase_number), data = merged)
-
-model_cont_int
-
-model_cont_slope <- lmer(objective_response_time_ms ~ subjective_response + (1 + subjective_response | subject) + (1 + subjective_response | staircase_number), data = merged)
-
-summary(model_cont_slope)
-
-```
-
-```{r}
-
-AIC(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
-
-lrtest(model_simple, model_sub_slop, model_cont_slope, model_cont_int)
 
 ```
 
