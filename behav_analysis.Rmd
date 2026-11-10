@@ -9,7 +9,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-pacman::p_load(tidyverse, lme4, lmtest)
+pacman::p_load(tidyverse, lme4, lmtest, rstatix, ordinal)
 ```
 
 ## Load the data
@@ -65,7 +65,7 @@ merged <- merged[-c(174, 901, 1202, 3001), ]
 
 merged$subjective_response <- as.ordered(merged$subjective_response)
 
-class(merged$subjective_reponse)
+class(merged$subjective_response)
 
 ```
 
@@ -125,53 +125,59 @@ avg_objt_rt_pas
 _________________________________
 
 
-
-Likelihood ratio test
+Fitting clmm (cumulative link models)
 
 ```{r}
 
-class(df$su)
+# trying a rescaling thing
+df$rt_scaled <- as.numeric(scale(df$objective_response_time_ms))
+df$contrast_scaled <- as.numeric(scale(df$target_contrast))
 
-model_sub <- lmer(subjective_response ~ objective_response_time_ms + (1 | subject), data = df)
+model_sub_int <- clmm(subjective_response ~ rt_scaled + (1 | subject), data = df)
 
-model_sub_slop <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject), data = df)
+model_sub_slop <- clmm(subjective_response ~ rt_scaled + (1 + objective_response_time_ms | subject), data = df)
 
-model_contrast_fixed <- lmer(subjective_response ~ objective_response_time_ms + target_contrast + objective_response_time_ms*target_contrast + (1 + objective_response_time_ms | subject), data = df)
+model_contrast_fixed <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled | subject), data = df)
 
-model_cont_ran <- lmer(subjective_response ~ objective_response_time_ms + (1 + objective_response_time_ms | subject) + (1 + target_contrast | subject), data = merged)
+model_cont_ran_and_fix_interaction <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled*contrast_scaled | subject), data = df)
 
-model_cont_ran_int <- lmer(subjective_response ~ 0 + objective_response_time_ms + target_contrast + (1 + objective_response_time_ms | subject) + (target_contrast*objective_response_time_ms), data = merged)
-
-model_cont_ran_int
-
-summary(model_cont_ran_int)
+model_cont_ran_int <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled + contrast_scaled | subject), data = df)
 
 ```
 
 ```{r}
 
-AIC(model_simple, model_sub_slop, model_contrast_fixed, model_cont_ran)
+AIC(model_sub_int, model_sub_slop, model_contrast_fixed, model_cont_ran_and_fix_interaction, model_cont_ran_int)
 
-lrtest(model_simple, model_sub_slop, model_contrast_fixed, model_cont_ran)
+lrtest(model_sub_int, model_sub_slop, model_contrast_fixed, model_cont_ran_and_fix_interaction, model_cont_ran_int)
 
 ```
 
+
 ```{r}
 
-# Plotting
+summary(model_cont_ran_and_fix_interaction)
 
-model_subject_plot <- model_cont_slope
-
-##clean politeness dataframe and delete NAs, so that we have an equal number of observations and we can make predictions
-
-clean_merged <- model.frame(model_subject_plot)
-clean_merged$predictions <- predict(model_subject_plot)
+```
 
 
-ggplot(clean_merged, aes(x = subjective_response, y = objective_response_time_ms, color = subject)) +
-geom_point(alpha = 0.4) +
-geom_line(aes(y = predictions, group = subject)) +
-facet_wrap(~ subject)
+```{r}
+
+predicted_data <- sapply(as.character(1:4),
+                            function(x) {
+                              newdata1 = expand.grid(rt_scaled = seq(from = min(df$rt_scaled),
+                                                                     to = max(df$rt_scaled),
+                                                                     by =  (0.001 - mean(df$rt_scaled)) / sd(df$rt_scaled)),
+                                                     OrderEnd = factor(x, levels = levels(Set2_nf$OrderEnd)))
+                              predict(CLMM2_End_S2_min, newdata = newdata1) })
+
+
+# bind together the new data and the predicted values
+predict_Set2_End <- cbind(newdata_Set2_End, predict_Set2_End)
+
+# pass the dataframe in a long format
+predict_Set2_End <- predict_Set2_End %>%
+  gather("1", "2", "3", key = "Rank", value = "prob")
 
 
 ```
