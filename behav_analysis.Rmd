@@ -5,7 +5,7 @@ date: "2026-10-28"
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = TRUE)  
 ```
 
 ```{r}
@@ -89,7 +89,7 @@ head(df)
 
 checking for outliers 
 ```{r}
-density(df$subjective_response_time_ms)
+density(df$subjective_response_time_ms) 
 ```
 
 ## Plotting mean reaction times for PAS scores across participants - all trials 
@@ -136,16 +136,18 @@ response_distribution_total
 
 ```{r}
 response_distribution_across_participants <- ggplot(df, aes(x= subjective_response))+ 
-  geom_histogram(color = "black", fill = "steelblue", binwidth = 0.5)git 
+  geom_histogram(color = "black", fill = "steelblue", binwidth = 0.5)
 ```
 
 ```{r}
-ggplot(df, aes(x = subjective_response)) +
+dis_pas_scores <- ggplot(df, aes(x = subjective_response)) +
   geom_histogram(color = "black", fill = "steelblue", binwidth = 0.5) +
   facet_wrap(~ subject, ncol = 4, scales = "free_y") +  # set columns; let y-axis vary per subject
   labs(x = "PAS score responses", y = "Count") +
   ggtitle("Distribution of PAS Scores Across Participants") +
-  theme_minimal()
+  theme_minimal() 
+
+ggsave("dis_pas_scores.png")
 ```
 
 
