@@ -14,7 +14,8 @@ pacman::p_load(tidyverse, lme4, lmtest, rstatix, ordinal, dplyr)
 
 ## Load the data
 ```{r}
-path <- "../data"
+#path <- "../data"
+path <- "~/Desktop/data"
 
 files <- list.files(path, pattern = "\\.csv$", full.names = TRUE)
 
@@ -98,6 +99,7 @@ avg_acc_pas <- ggplot(agg_data_acc, aes(x = subjective_response, y = accuracy)) 
   ylab("Accuracy") +
   geom_bar(stat="summary", fun="mean", position = "dodge") +
   geom_errorbar(stat = "summary", fun.data="mean_se") +
+  labs(color = "Participants") +
   stat_summary(fun = "mean", geom = "bar") +
   stat_summary(fun.data = "mean_se", geom = "errorbar") +
   geom_line(aes(group = subject, colour = factor(subject)), alpha = 0.7) +
@@ -134,6 +136,7 @@ avg_objt_rt_pas <- ggplot(agg_data, aes(x = subjective_response, y = avg_reactio
   ylab("Reaction Time") +
   geom_bar(stat="summary", fun="mean", position = "dodge") +
   geom_errorbar(stat = "summary", fun.data="mean_se") +
+  labs(color = "Participants") +
   stat_summary(fun = "mean", geom = "bar") +
   stat_summary(fun.data = "mean_se", geom = "errorbar") +
   geom_line(aes(group = subject, colour = factor(subject)), alpha = 0.7) +
