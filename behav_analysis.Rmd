@@ -9,7 +9,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-pacman::p_load(tidyverse, lme4, lmtest, rstatix, ordinal)
+pacman::p_load(tidyverse, lme4, lmtest, rstatix, ordinal, dplyr)
 ```
 
 ## Load the data
@@ -82,24 +82,52 @@ df <- merged %>%
 
 ```
 
+Accuracy plot
+```{r}
+
+# Aggregate data
+
+df$correctnes <- ifelse(df$target_type == df$objective_response, "correct", "wrong")
+
+agg_data_acc <- df %>%
+  group_by(subject, subjective_response) %>%
+  summarise(accuracy = sum(correctnes == "correct") / length(correctnes), .groups = "drop")
+
+avg_acc_pas <- ggplot(agg_data_acc, aes(x = subjective_response, y = accuracy)) +
+  xlab("PAS score") +
+  ylab("Accuracy") +
+  geom_bar(stat="summary", fun="mean", position = "dodge") +
+  geom_errorbar(stat = "summary", fun.data="mean_se") +
+  stat_summary(fun = "mean", geom = "bar") +
+  stat_summary(fun.data = "mean_se", geom = "errorbar") +
+  geom_line(aes(group = subject, colour = factor(subject)), alpha = 0.7) +
+  geom_point(aes(colour = factor(subject)), alpha = 0.8, size = 1.5) +
+  ggtitle("Average accuracy for each PAS score") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(size = 5))
+
+avg_acc_pas
+
+```
+
+
+```{r}
+
+# Filtering out the trials with wrong responses
+
+df_filtered <- filter(df, correctnes == "correct")
+
+```
+
+
+
 
 ```{r}
 
 # Aggregate data
-agg_data <- df %>%
+agg_data <- df_filtered %>%
   group_by(subject, subjective_response) %>%
   summarise(avg_reaction_time = mean(objective_response_time_ms), .groups = "drop")
-
-ggplot(agg_data, aes(x = subjective_response, y = avg_reaction_time)) +
-  xlab("PAS score") +
-  ylab("Reaction Time") +
-  geom_bar(stat = "identity", position = "dodge") +
-  ggtitle("Reaction time between subjects across PAS scores")+
-  theme_minimal()
-
-```
-
-```{r}
 
 avg_objt_rt_pas <- ggplot(agg_data, aes(x = subjective_response, y = avg_reaction_time)) +
   xlab("PAS score") +
@@ -110,15 +138,22 @@ avg_objt_rt_pas <- ggplot(agg_data, aes(x = subjective_response, y = avg_reactio
   stat_summary(fun.data = "mean_se", geom = "errorbar") +
   geom_line(aes(group = subject, colour = factor(subject)), alpha = 0.7) +
   geom_point(aes(colour = factor(subject)), alpha = 0.8, size = 1.5) +
-  ggtitle("Average objective reaction time for each PAS score") +
+  ggtitle("Average objective reaction time for each PAS score on correct trials") +
   theme_minimal() +
   theme(axis.text.x = element_text(size = 5))
 
+avg_objt_rt_pas
+
 ```
 
+Friedman test
 ```{r}
 
-avg_objt_rt_pas
+class(agg_data$subjective_response)
+
+friedman.test(avg_reaction_time ~ subjective_response | subject, data = agg_data)
+
+pairwise_wilcox_test(formula = avg_reaction_time ~ subjective_response, paired = TRUE, p.adjust.method = "bonferroni", data = agg_data)
 
 ```
 
@@ -130,55 +165,48 @@ Fitting clmm (cumulative link models)
 ```{r}
 
 # trying a rescaling thing
-df$rt_scaled <- as.numeric(scale(df$objective_response_time_ms))
-df$contrast_scaled <- as.numeric(scale(df$target_contrast))
+df_filtered$rt_scaled <- as.numeric(scale(df_filtered$objective_response_time_ms))
+df_filtered$contrast_scaled <- as.numeric(scale(df_filtered$target_contrast))
 
-model_sub_int <- clmm(subjective_response ~ rt_scaled + (1 | subject), data = df)
+model_contrast_fixed <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled | subject), data = df_filtered)
 
-model_sub_slop <- clmm(subjective_response ~ rt_scaled + (1 + objective_response_time_ms | subject), data = df)
+# Not converging
+#model_cont_ran_and_fix_interaction <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled*contrast_scaled | subject), data = df_filtered)
 
-model_contrast_fixed <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled | subject), data = df)
-
-model_cont_ran_and_fix_interaction <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled*contrast_scaled | subject), data = df)
-
-model_cont_ran_int <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled + contrast_scaled | subject), data = df)
+model_cont_ran_int <- clmm(subjective_response ~ rt_scaled*contrast_scaled + (1 + rt_scaled + contrast_scaled | subject), data = df_filtered)
 
 ```
 
 ```{r}
 
-AIC(model_sub_int, model_sub_slop, model_contrast_fixed, model_cont_ran_and_fix_interaction, model_cont_ran_int)
-
-lrtest(model_sub_int, model_sub_slop, model_contrast_fixed, model_cont_ran_and_fix_interaction, model_cont_ran_int)
+AIC(model_contrast_fixed, model_cont_ran_int)
 
 ```
+
+Comparing best model with a null model
+```{r}
+
+null_model <- clmm(subjective_response ~ 1 + (1 | subject), data = df)
+
+AIC(null_model, model_cont_ran_int)
+
+```
+
+
 
 
 ```{r}
 
-summary(model_cont_ran_and_fix_interaction)
+summary(model_cont_ran_int)
 
 ```
 
-
+Interpretation
 ```{r}
 
-predicted_data <- sapply(as.character(1:4),
-                            function(x) {
-                              newdata1 = expand.grid(rt_scaled = seq(from = min(df$rt_scaled),
-                                                                     to = max(df$rt_scaled),
-                                                                     by =  (0.001 - mean(df$rt_scaled)) / sd(df$rt_scaled)),
-                                                     OrderEnd = factor(x, levels = levels(Set2_nf$OrderEnd)))
-                              predict(CLMM2_End_S2_min, newdata = newdata1) })
-
-
-# bind together the new data and the predicted values
-predict_Set2_End <- cbind(newdata_Set2_End, predict_Set2_End)
-
-# pass the dataframe in a long format
-predict_Set2_End <- predict_Set2_End %>%
-  gather("1", "2", "3", key = "Rank", value = "prob")
+exp(cbind(OR = coef(model_cont_ran_int), confint(model_cont_ran_int)))
 
 
 ```
+
 
