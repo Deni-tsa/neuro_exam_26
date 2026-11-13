@@ -1,4 +1,4 @@
-# Neuro_exam_26
+# Neuro Exam E26
 
 Scripts and notebooks for the Group 1 report in Advanced Cognitive Neuroscience 2026.
 
