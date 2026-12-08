@@ -1,0 +1,504 @@
+---
+title: "Group_Level_Analysis"
+output: html_document
+date: "2026-11-07"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Reasons behind pipeline
+
+1) Exact Log-Likelihood Ratio Tests ($\chi^2$) to evaluate fixed effects (pas_comparison, lobe, time_window) and their interactions by comparing nested mixed models with and without each effect using the log-likelihood ratio $\chi^2$ test (REML = FALSE). In R, anova(m_null, m_lobe, m_pas, m_time) computes these exact $\chi^2$ statistics, degrees of freedom, and $p$-values in one command.   
+
+2) Asymptotic $z$-Tests & Bonferroni Post-Hoc Contrasts: To test whether 
+- Occipital decodes *significantly* better than Frontal ($P < 0.05$)  
+- WG–ACE and ACE–CE decoded better than NE–WG, for this R's emmeans package computes the exact asymptotic $z$-ratios and Holmes-Bonferroni-adjusted $p$-values, and FDR-ratio for the full 12 conditions contrast, automatically.
+
+- Handling of Missing Comparisons (MIN_NUM = 40): Because MIN_NUM = 40 skips some PAS pairs for subjects with less than 40 trials (producing CSVs with 4 or 8 rows instead of 12 for them), lme4::lmer estimates the random intercept (1 | subject) across unbalanced repeated-measures data without dropping participants.   
+
+```{r data_load, echo=FALSE}
+# Libraries 
+library(tidyverse)
+library(lme4)
+library(emmeans)
+# Library to  make tables
+library(knitr)       
+
+# Loading data from Master csv and inspection
+df <- read_csv("group_MVA.csv", col_types = cols(subject = col_character()))
+head(df)
+
+```
+
+## Setting factor levels and DV
+
+So that the data can be properly handled by regression. 
+
+```{r setting_factors_levels, echo=FALSE}
+
+# Setting variables of intertest as factors 
+df <- df %>%
+  mutate(
+    subject = factor(subject),
+    # This factor is not ordered because we imply different cognitive phenomena occurring
+    # across the successive PAS levels. From emergence of perceptual clarity, to emergence of 
+    # perceptual content, to emergence of subjective experience. 
+    # Andersen (2015) shows no monotonic increase from one comparison to the next.
+    #
+    # furthermore, mathematically if I set this as an ordered factor, than I would not
+    # be able to calculate the emmeans, since the coefficients would refer to linear
+    # or quadratic polinomial decompositions of the data. 
+    pas_comparison = factor(pas_comparison, 
+                            levels = c("NE_vs_WG", "WG_vs_ACE", "ACE_vs_CE")), 
+    lobe = factor(lobe, levels = c("Occipital", "Frontal")),
+    time_window = factor(time_window, levels = c("VAN", "P3a"))
+  )
+
+# Defining dependent variable
+# The area under the ROC curve (AUC) represents the probability that the model, 
+# if given a randomly chosen positive and negative example, will rank the 
+# positive higher than the negative.
+dv <- "roc_auc"
+
+```
+
+## LOG-LIK ratio model comparison
+
+The aim here is to obtain Chi-squared values to compare the predictivity of models against each other
+
+
+
+```{r chi_sqr, echo=FALSE}
+# Building nested models to test: Pas comparison 3, Analysed lobes 2, and time windows 2
+# This is the fixed effect models comparison. 
+# Tests each model in turn against the null model, to determine if any of the
+# independent variables are predictive of AU
+
+# Creating a null model: identity line and subject level intercept, predicting
+# the area under the curve (proxy for probability of correct classification).
+# This model implies no effect of pas, lobe or time window on decoding accuracy
+m_null <- lmer(reformulate("1 + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+# Model with a PAS main effect
+m_PAS <- lmer(reformulate("pas_comparison + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+# Model with Lobe as a main effect
+m_LOBE <- lmer(reformulate("lobe + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+# Model with time window as a main effect
+m_Time_Win <- lmer(reformulate("time_window + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+```
+
+When evaluating fixed effects in Linear Mixed-Effects Models (LMMs), there are two main statistical paradigms:Likelihood Ratio Tests (LRT via anova(m1, m2) with REML = FALSE) — Used Here 
+
+How it works: i fit two separate models—a restricted model without the effect of interest ($M_0$) and a fuller model with the effect ($M_1$)—and compare their maximized log-likelihoods ($\ln L$):
+   $$\chi^2 = -2 \left(\ln L(M_0) - \ln L(M_1)\right), \quad df = k_1 - k_0$$
+   Pros: Directly measures how much adding a variable improves overall model fit (deviance reduction). 
+   
+Type II and Type III Wald Tests (car::Anova(m_full, type = "II") or "III")
+
+How it works: Instead of refitting multiple sub-models, Wald tests fit one single model and test whether the estimated fixed-effect parameters 
+($\hat{\boldsymbol{\beta}}$) 
+differ significantly from zero using their variance-covariance matrix 
+($\mathbf{V}_{\hat{\beta}}$):$$W = \hat{\boldsymbol{\beta}}^T \mathbf{V}_{\hat{\beta}}^{-1}\hat{\boldsymbol{\beta}} \sim \chi^2_{df}$$
+(Or, when paired with the lmerTest package, uses Satterthwaite or Kenward-Roger approximations to estimate denominator degrees of freedom for $F$-tests, which corrects for small sample sizes like $N = 8$).Type II vs. Type III: Type II tests each main effect after accounting for all other main effects (assuming no higher-order interaction), which is maximally powerful when interactions are non-significant. Type III tests each main effect in the presence of its interactions (requiring sum-to-zero contrasts, contr.sum).   
+
+
+```{r anova, echo=FALSE}
+# I use ANOVA since it computes a Likelihood ratio test returning chi squared and degrees of
+# freedom,
+anova_time <- anova(m_null, m_Time_Win)
+anova_lobe <- anova(m_null, m_LOBE)
+anova_pas  <- anova(m_null, m_PAS)
+
+tibble(
+  Effect = c("Time Window (VAN vs. P3a)", "Lobe (Occipital vs. Frontal)", "PAS Comparison (3 Pairs)"),
+  ChiSq = c(anova_time$Chisq[2], anova_lobe$Chisq[2], anova_pas$Chisq[2]),
+  Df = c(anova_time$`Chi Df`[2], anova_lobe$`Chi Df`[2], anova_pas$`Chi Df`[2]),
+  p_value = c(anova_time$`Pr(>Chisq)`[2], anova_lobe$`Pr(>Chisq)`[2], anova_pas$`Pr(>Chisq)`[2])
+)
+
+```
+
+```{r table1, echo=FALSE}
+
+# Safely extract ChiSq (col 6), Df (col 2 or 3), and p-value (col 8) by numeric position 
+# to avoid column name mismatch errors across different lme4 or R versions.
+
+extract_stats <- function(anova_obj) {
+  # row 2 represents the full model compared to the null
+  chisq <- anova_obj[2, "Chisq"]
+  df    <- anova_obj[2, "Chi Df"] # falls back to Df if Chi Df is missing
+  if(is.null(df) || is.na(df)) df <- anova_obj[2, "Df"]
+  pval  <- anova_obj[2, "Pr(>Chisq)"]
+  
+  return(c(ChiSq = chisq, Df = df, P = pval))
+}
+
+res_time <- extract_stats(anova_time)
+res_lobe <- extract_stats(anova_lobe)
+res_pas  <- extract_stats(anova_pas)
+
+anova_summary_df <- tibble(
+  Effect = c("Time Window (VAN vs. P3a)", "Lobe (Occipital vs. Frontal)", "PAS Comparison (3 Pairs)"),
+  ChiSq = c(res_time["ChiSq"], res_lobe["ChiSq"], res_pas["ChiSq"]),
+  Df = c(res_time["Df"], res_lobe["Df"], res_pas["Df"]),
+  p_value = c(res_time["P"], res_lobe["P"], res_pas["P"])
+)
+
+# Print as a clean publication table directly
+knitr::kable(
+  anova_summary_df,
+  format = "markdown",
+  digits = 3,
+  col.names = c("Fixed Effect", "$\\chi^2$", "$df$", "$p$"),
+  caption = "Table 1. Likelihood ratio tests evaluating main effects against the null model."
+)
+
+```
+
+
+Interpretation: Modeling the ROC-AUC through a Linear Mixed Effects model, inclusive of a subject-level intercept to account for noise levels and individual variability among subject we built 4 nested linear models: the null and 3 models including, in turn, each of the predictors as a main effect. 
+Repeated ANOVA revealed only the lobe inclusion to improve the model fit ($$\chi^2 = 6.3264$$; P < 0.05).
+
+This indicates that the accuracy of our classifier, measured through ROC-AUC, does not improve  across different time windows, and is stable across the successive PAS level transitions, but changes depending on lobe. 
+
+
+
+
+# Testing interactions
+
+```{r}
+# Testing interactions and addictive main effect additive main effects
+# Base model is the additive one. 
+m_main <- lmer(reformulate("lobe + time_window + pas_comparison + (1 | subject)", response = dv), data = df, REML = FALSE)
+# This first interaction tests whether difference between occipital and frontal
+# lobe decoding depends on the time window in consideration 
+# asks whether the difference between Occipital and Frontal lobes depends 
+# on the time window in exam, above and beyond the separate additive main effects 
+# of Lobe and Time Window.
+m_lobe_time <- lmer(reformulate("lobe * time_window + pas_comparison + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+# Full interaction model 
+m_full <- lmer(reformulate("lobe * time_window * pas_comparison + (1 | subject)", response = dv), data = df, REML = FALSE)
+
+cat("\n--- 4. Interaction Tests (Lobe x Time Window & Full 3-Way) ---\n")
+print(anova(m_main, m_lobe_time, m_full))
+
+```
+NOTHING significant, like in main paper, so Occipital decoding advantage is sustained across early and late windows and successive PAS levels.
+
+```{r table_interactions, echo=FALSE}
+# ANOVA across nested interaction models
+anova_int <- anova(m_main, m_lobe_time, m_full)
+
+# Building table 
+int_table_df <- data.frame(
+  Model  = c("Additive (baseline)", "Lobe x Time Window", "Full 3-Way Interaction"),
+  Df     = anova_int[["npar"]],
+  AIC    = anova_int[["AIC"]],
+  LogLik = anova_int[["logLik"]],
+  ChiSq  = anova_int[["Chisq"]],
+  ChiDf  = anova_int[["Df"]],
+  P      = anova_int[["Pr(>Chisq)"]]
+)
+
+options(knitr.kable.NA="")
+knitr::kable(
+  int_table_df,
+  format = "markdown",
+  digits = 3,
+  col.names = c("Model", "$df$", "AIC", "LogLik", "$\\chi^2$", "Chi $df$", "$p$"),
+  caption = "Table 2. Nested model comparisons evaluating interaction effects."
+)
+```
+
+# Using Bonferroni-Holmes correction (during 
+# PAS levels comarison) and the Benjamini–Hochberg FDR for the other contrasts
+
+1) The choice of the first is due to the fact that it guarantees the exact same Family-Wise Error Rate (FWER) as Bonferroni while being more powerful. Here we use it since the comparisons are 3, and using a Bonferroni correction would mean having the threshold $\alpha$ divided by 3 for all three contrasts. 
+On the other hand the Bonferroni-Holmes ranks p-values from lowest to highest and then, sequentially, tests them against ${alpha}$ divuided by 3, 2, and 1. This keeps control on the Type I error, while avoiding excessive Type II error. This is very relevant due to the low statistical power due to only 8 participants. 
+
+2) In the second case we are using the Benjamin-Hochberg False Discovery Rate
+
+$FDR = {False Positives}/{True Positives + False Positives}$
+
+This method, instead of setting a fixed penalty, adjusts it depending on p-values distribution, controlling the proportion of false positives among the hypotheses rejected. 
+It furthermore handles well correlated data (like ours across ROIS), while Bonferroni treats correlated tests as independent. Here this method maintains expected proportions of false positives, with 6 comparisons it becomes overly conservative. 
+
+-  Because decoding above chance (> 0.5) is a directional hypothesis, switching the chance tests to one-sided (alternative="greater") doubles the statistical power and lowers the exact sign-flip permutation floor from $0.0078$ to $0.0039$ ($1/2^8$). 
+
+As for the doubling power 
+In multivariate decoding, chance performance is 0.5, and the only meaningful hypothesis is above-chance decoding AUC > 0.5
+Below-chance decoding reflects noise or not decodable information. A two-sided test splits $\alpha = 0.05$ across both tails (0.025 each), wasting half the rejection region on the irrelevant below chance tail. 
+Using a one-sided test puts the full $\alpha = 0.05$ in the upper tail, effectively halving the $p$-values. 
+
+For lowering of permutation floor
+For an exact sign-flip permutation test with $N = 8$, there are $2^8 = 256$ possible sign combinations:Two-sided: The most extreme outcome (all 8 subjects $> 0.50$ or all 8 $< 0.50$) has probability $2 / 256 = 0.0078$.One-sided: Only the all-positive outcome counts, cutting the minimum possible $p$-value in half to $1 / 256 = 0.0039$.
+THis means that a Bonf cutoff cutoff ($0.05/12 = 0.0042$) would be impossible to survive two-sided. Switching to a one-sided test lowers that floor to $1/256 = 0.0039$, making statistical significance mathematically achievable. 
+
+# ADDITIONAL IDEAS; NOT IMPLEMENTED
+
+Accompanied by small-sample bias-corrected effect sizes (Hedges' $g$, a small sample-size corrected variant of Cohen's $d$) and exact sign-flip permutation checks." 
+the Exact Sign-Flip Permutation is a non-parametric check (no normality assumption). Under the null hypothesis (mean = 0.5), each subject's deviation $(x_i - 0.5)$ is equally likely to be positive or negative. By flipping the signs of all $N = 8$ subjects ($2^8 = 256$ permutations) and recalculating the mean each time, we get the exact probability of observing a mean as large as ours only by chance.
+
+
+
+# Post-hoc contrasts
+EMMEANS Estimated Marginal Means: least squares
+emmeans computes model-predicted means adjusted for subject-level random 
+intercepts and other covariates.
+
+```{r post-hoc1, echo=FALSE}
+
+# (Asymptotic z-tests + corrections outlined above)
+
+# Occipital vs. Frontal overall
+# Computes, for each bilateral lobe, across the whole time window selected, 
+# the model-adjusted difference, the asymptotic z-ratio, and the p-value
+# No correction due to only one comparison
+# Asymptotic z-ratio for every contrast computes the difference between model
+# computed marginal means for each of the pairs, then divides it by its own
+# standard error.
+# It is an asymptotic due to the issue of degrees of freedom in a linear mixed model
+# since error is divided between subject and group. This means we cannot
+# estimate the degrees of freedom due to adding a single variable. We use
+# fact that (due to Slutsky and Central Theorem) as the sample increases
+# the division between mean and SD goes toward a Standard Normal distribution
+# N(0,1)
+
+emm_lobe <- emmeans(m_main, pairwise ~ lobe, adjust = "none", lmer.df = "asymptotic")
+cat("\n--- Planned Contrast: Occipital vs. Frontal ---\n")
+print(emm_lobe)
+
+# Early Occipital (VAN) vs. Early Frontal (VAN) and Late Frontal (P3a) 
+# Evaluates spatio-temporal interaction between lobe and time window. Here we have the
+# EARLY-OCCIPITAL vs LATE-FRONTAL Bonferroni_Holmes corrected P-values and z-ratio
+emm_cell <- emmeans(m_lobe_time, pairwise ~ lobe * time_window, adjust = "holm", lmer.df = "asymptotic")
+cat("\n--- Planned Contrasts: Lobe x Time Window Cells ---\n")
+print(emm_cell)
+
+# Pairwise PAS Comparisons (NE_vs_WG vs. WG_vs_ACE vs. ACE_vs_CE)
+# Testing which transition leads to most informative signal.
+emm_pas <- emmeans(m_main, pairwise ~ pas_comparison, adjust = "holm", lmer.df = "asymptotic")
+cat("\n--- Planned Contrasts: PAS Comparisons ---\n")
+print(emm_pas)
+
+# 95% Confidence Intervals per Cell &
+# Testing which cells are > 0.50 chance
+# Here, given the 12 comparisons we use the Benjamin-Hocheberg FDR
+cat("\n--- Cell Means & 95% CIs (Check if lower.CL > 0.50 chance) ---\n")
+emm_all_cells <- emmeans(m_full, ~ lobe | pas_comparison * time_window, lmer.df = "asymptotic")
+print(summary(emm_all_cells, infer = c(TRUE, TRUE), null = 0.50, side = ">", by = NULL, adjust = "fdr"))
+
+
+```
+```{r table_main_cells, echo=FALSE}
+# Extract the summary dataframe from emm_all_cells
+cells_ci  <- as.data.frame(summary(emm_all_cells, infer = c(TRUE, FALSE)))
+cells_p   <- as.data.frame(summary(emm_all_cells, infer = c(FALSE, TRUE),
+                                   null = 0.50, side = ">", by = NULL, adjust = "fdr"))
+
+# Build a clean publication table 
+main_table_df <- data.frame(
+  Lobe           = cells_p$lobe,
+  PAS_Comparison = cells_p$pas_comparison,
+  Time_Window    = cells_p$time_window,
+  EMMean         = cells_p$emmean,
+  SE             = cells_p$SE,
+  LCL            = cells_ci$asymp.LCL,
+  UCL            = cells_ci$asymp.UCL,
+  z_ratio        = cells_p$z.ratio,
+  P_value        = cells_p$p.value
+)
+
+knitr::kable(
+  main_table_df,
+  format = "markdown",
+  digits = 3,
+  col.names = c("Lobe", "PAS comparison", "Time Window", "Mean (AUC)", "SE", "95% LCL", "95% UCL", "$z$-ratio", "$p_{\\text{FDR}}$ (> 0.50)"),
+  caption = "Table 3. Model-estimated marginal means, 95% confidence intervals, and tests against chance (0.50) across all predictors."
+)
+
+```
+
+# Lobe main effect table
+
+```{r table_supp_lobe, echo=FALSE}
+lobe_summary <- summary(emm_lobe$contrasts)
+lobe_df <- data.frame(
+  Contrast = lobe_summary[[1]],
+  Estimate = lobe_summary[[2]],
+  SE       = lobe_summary[[3]],
+  df       = lobe_summary[[4]],
+  z_ratio  = lobe_summary[[5]],
+  P_value  = lobe_summary[[6]]
+)
+
+knitr::kable(
+  lobe_df,
+  format = "markdown",
+  digits = 3,
+  col.names = c("Contrast", "Estimate", "SE", "$df$", "$z$ ratio", "$p$"),
+  caption = "Supplementary Table S1. Planned pairwise contrasts for the main effect of Lobe."
+)
+
+```
+
+```{r table_supp_pas, echo=FALSE}
+pas_summary <- summary(emm_pas$contrasts)
+pas_df <- data.frame(
+  Contrast = pas_summary[[1]],
+  Estimate = pas_summary[[2]],
+  SE       = pas_summary[[3]],
+  df       = pas_summary[[4]],
+  z_ratio  = pas_summary[[5]],
+  P_value  = pas_summary[[6]]
+)
+
+knitr::kable(
+  pas_df,
+  format = "markdown",
+  digits = 3,
+  col.names = c("Contrast", "Estimate", "SE", "$df$", "$z$ ratio", "$p$ (Holm)"),
+  caption = "Supplementary Table S2. Planned pairwise contrasts across PAS comparisons."
+)
+
+```
+
+## CONTROL ANALYSIS
+
+In this chunk I check, for the most predictive lobe and time window, if the accuracy of the classifier is dependent on amount of training data.
+This is performed by fitting both a linear model with AUC as dv and Number-of-trials as a predictor.
+And calculating Pearson Correlation between them. 
+
+Because our repeated stratified undersampling equalizes each PAS comparison to the size of its smaller class , some comparisons train the classifier on more trials than others. *If* classifier performance scaled positively with sample size, a higher decoding score in one PAS comparison could be an artifact. So I isolate the most predictive spatio-temporal region [eg: the Occipital lobe during the early VAN window (132–320 ms)] and run both a linear regression (lm) and Pearson correlation (cor.test) between trials_per_class and decoding performance (roc_auc) across all subject-pair observations. A slope and correlation near zero ($P > 0.05$) confirm that the pipeline's decoding accuracy is invariant to trial count above our MIN_NUM threshold.   
+
+```{r control, echo=FALSE}
+
+# CONTROL ANALYSIS
+df_occ_van <- df %>% filter(lobe == "Occipital", time_window == "VAN")
+ctrl_lm <- lm(reformulate("trials_per_class", response = dv), data = df_occ_van)
+cor_res <- cor.test(df_occ_van$trials_per_class, df_occ_van[[dv]], method = "pearson")
+
+cat("\n--- Control Analysis: Trial Count vs. Occipital VAN Score ---\n")
+cat(sprintf("Pearson r = %.3f, t(%d) = %.2f, P = %.3f\n",
+            cor_res$estimate, cor_res$parameter, cor_res$statistic, cor_res$p.value))
+
+```
+```{r control_front, echo=FALSE}
+df_front_p3a <- df %>% filter(lobe == "Frontal", time_window == "P3a")
+ctrl_lm <- lm(reformulate("trials_per_class", response = dv), data = df_front_p3a)
+cor_res <- cor.test(df_front_p3a$trials_per_class, df_front_p3a[[dv]], method = "pearson")
+
+cat("\n--- Control Analysis: Trial Count vs. Frontal P3a Score ---\n")
+cat(sprintf("Pearson r = %.3f, t(%d) = %.2f, P = %.3f\n",
+            cor_res$estimate, cor_res$parameter, cor_res$statistic, cor_res$p.value))
+
+```
+
+
+## Plots 
+
+Rather than plotting raw unadjusted averages (which would be biased by missing cells), I extract the model-adjusted Estimated Marginal Means (emmean)and asymptotic 95% Confidence Intervals (asymp.LCL, asymp.UCL) from the best fitting model (here m_full to account for possible effects).
+I plot for each transition, each bilateral lobe (with colour indicating time winbdow)
+Any bar whose 95% CI error bar that stays strictly above 0.50 classifies significantly above chance at group level.
+
+
+
+```{r CIs, echo=FALSE}
+# Calculate within-subject SE and 95% CI per cell using trials_per_class
+df <- df %>%
+  mutate(
+    val = .data[[dv]],
+    n_pos = trials_per_class,
+    n_neg = trials_per_class,
+    # Hanley & McNeil (1982) ROC-AUC variance approximation (works for accuracy too)
+    # https://metricgate.com/docs/hanley-mcneil-roc-comparison/
+    # Paper added to Zotero
+    q1 = val / (2 - val),
+    q2 = (2 * val^2) / (1 + val),
+    se_subj = sqrt((val * (1 - val) + (n_pos - 1) * (q1 - val^2) + (n_neg - 1) * (q2 - val^2)) / (n_pos * n_neg)),
+    subj_LCL = val - 1.96 * se_subj,
+    subj_UCL = val + 1.96 * se_subj
+  )
+
+```
+
+
+
+```{r plot, echo=FALSE}
+# GROUP PLOT WITH SUBJECT-LEVEL POINTS & CIs
+cell_df <- as.data.frame(emm_all_cells)
+
+# Shared jitter-dodge position so subject points and subject CIs align 
+pos_jd <- position_jitterdodge(dodge.width = 0.9, jitter.width = 0.18, seed = 42)
+
+ggplot(cell_df, aes(x = lobe, y = emmean, fill = time_window)) +
+  # Group-level bars (added alpha so subject points/CIs are easier to see)
+  geom_col(position = position_dodge(width = 0.9), width = 0.6, color = "black", alpha = 0.7) +
+  
+  # Subject-level 95% CIs (faint vertical lines behind the subject dots)
+  geom_linerange(
+    data = df,
+    aes(x = lobe, y = .data[[dv]], ymin = subj_LCL, ymax = subj_UCL, group = time_window),
+    position = pos_jd,
+    color = "gray35",
+    linewidth = 0.4,
+    alpha = 0.5,
+    inherit.aes = FALSE
+  ) +
+  
+  # Subject-level AUC points
+  geom_point(
+    data = df,
+    aes(x = lobe, y = .data[[dv]], fill = time_window),
+    position = pos_jd,
+    shape = 21,
+    size = 2,
+    color = "black",
+    alpha = 0.85,
+    show.legend = FALSE
+  ) +
+  
+  # Group-level 95% CI error bars (drawn on top in bold black)
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL),
+                position = position_dodge(width = 0.8), width = 0.2, linewidth = 0.8) +
+  
+  geom_hline(yintercept = 0.50, linetype = "dotted", linewidth = 0.8) +
+  facet_wrap(~ pas_comparison, ncol = 1) +
+  scale_fill_manual(values = c("VAN" = "lightblue", "P3a" = "pink"),
+                    labels = c("VAN" = "VAN range (132-320 ms)", "P3a" = "P3a range (324-512 ms)")) +
+  # Widened slightly from c(0.40, 0.80) so individual subject CIs aren't clipped
+  coord_cartesian(ylim = c(0.35, 0.85)) +
+  labs(x = "Bilateral lobe used for classification",
+       y = ifelse(dv == "roc_auc", "Mean ROC-AUC (95% CI)", "Proportion correctly classified (95% CI)"),
+       fill = NULL) +
+  theme_classic(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 12),
+        legend.position = "top")
+
+ggsave("Group_Fig3_Replication.png", width = 6.5, height = 8.5, dpi = 300)
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
